@@ -6,6 +6,7 @@ import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 from typing import Any
+from urllib.parse import urlsplit
 
 
 @dataclass(frozen=True)
@@ -19,6 +20,9 @@ class RtcConfig:
     turn_urls: tuple[str, ...] = ()
     turn_secret: str = field(default="", repr=False)  # ``static-auth-secret`` of coturn
     turn_ttl_s: int = 300
+    livekit_url: str = ""  # wss://…, for calls that are too large to go from browser to browser
+    livekit_key: str = ""
+    livekit_secret: str = field(default="", repr=False)
 
     def __post_init__(self) -> None:
         for item in fields(self):
@@ -31,6 +35,13 @@ class RtcConfig:
             raise ValueError("max_peers must be at least 2, and peer_ttl_s at least 3")
         if self.turn_urls and not self.turn_secret:
             raise ValueError("turn_urls needs turn_secret, the static-auth-secret of that server")
+        livekit = self.livekit_url, self.livekit_key, self.livekit_secret
+        if any(livekit) and not all(livekit):
+            raise ValueError("LiveKit needs all three: livekit_url, livekit_key and livekit_secret")
+        url = urlsplit(self.livekit_url)
+        here = url.scheme == "ws" and url.hostname in ("localhost", "127.0.0.1", "::1")
+        if self.livekit_url and not (url.hostname and (url.scheme == "wss" or here)):
+            raise ValueError("livekit_url must start with wss://, or with ws:// for a server on this machine")
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] = os.environ) -> RtcConfig:
