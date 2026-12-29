@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ux-rtc"
+version = "0.1.0"
+description = "Audio, video and data calls between browsers, for ux-channel."
+readme = "README.md"
+requires-python = ">=3.14"
+license = {text = "MIT"}
+authors = [{name = "bitplorer"}]
+dependencies = [
+    # The commits that ux-compose pins too, or pip refuses to install both.
+    "ux-dom @ git+https://github.com/bitplorer/ux-dom.git@97b46e5bc2a410dcb2369897de77471e14c747cd",
+    "ux-channel[asgi] @ git+https://github.com/bitplorer/ux-channel.git@8eb3a2326be92ac95b37652bf9c5e616abd10652#subdirectory=python",
+]
+
+[project.optional-dependencies]
+redis = ["redis>=5.0"]
+# fakeredis 2.39 cannot wrap redis 8.
+dev = ["pytest", "httpx", "uvicorn", "websockets", "fakeredis>=2.39,<2.40", "redis>=5.0,<8", "ruff==0.17.7"]
+
+[tool.ruff.lint]
+select = ["E9", "F"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+ux_rtc = ["py.typed", "static/*.js"]
