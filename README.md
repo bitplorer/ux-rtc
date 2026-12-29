@@ -136,8 +136,8 @@ ux-rtc then tells the LiveKit server to remove them. Know its limits:
 - The process where you call it does that. It needs a way to the LiveKit server, and `attach` with
   the same settings, also when it only revokes.
 - LiveKit Cloud then refuses their old token. **A server of your own does not:** with a changed
-  browser they could come back for about ten minutes. So the process looks every 30 seconds for
-  about 12 minutes, or longer if they do come back, and removes them each time. They may see and
+  browser they could come back, and get a newer token each time. So the process looks every 30
+  seconds and removes them again, until they have stayed away for about 12 minutes. They may see and
   hear the call in between, and if the process ends in that time, nobody looks any more.
 - If the LiveKit server cannot be reached, that is logged and tried again after 30 seconds.
 
