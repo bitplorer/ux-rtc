@@ -1,4 +1,4 @@
-"""The routes ``/calls`` and ``/calls/ws``. A ticket opens them, and says all about its holder."""
+"""The routes ``/calls``, ``/calls/ws`` and ``/calls/livekit``. A ticket opens them, and says all about its holder."""
 
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from ux_channel.asgi import add_route, add_socket, off_loop
 from ux_channel.security import rate_limiter
 
 from ux_rtc.config import RtcConfig
+from ux_rtc.livekit import LiveKit
 from ux_rtc.redis_rooms import RedisRooms
 from ux_rtc.rooms import MemoryRooms, NotInRoom, Replaced, RoomFull
 
@@ -45,12 +46,27 @@ class _Who(NamedTuple):
     sub: str
     jti: str
 
+    @classmethod
+    def of(cls, claims: dict[str, Any]) -> _Who:
+        return cls(claims["room"], claims["name"], claims["sub"], claims["jti"])
+
+
+def _check(room: Any, sub: Any, name: Any) -> None:
+    for what, text, least in (("room", room, 1), ("sub", sub, 0), ("name", name, 0)):
+        if not isinstance(text, str) or not least <= len(text) <= 128:
+            raise ValueError(f"{what} must be a text of {least} to 128 characters")
+
 
 def _number(value: Any) -> int:
     try:
         return max(0, int(value or 0))
     except (TypeError, ValueError, OverflowError):
         raise _Refused(400, "since is a number") from None
+
+
+def _bearer(request: Request) -> str:
+    scheme, _, ticket = request.headers.get("authorization", "").partition(" ")
+    return ticket if scheme.lower() == "bearer" else ""
 
 
 class Rtc:
@@ -64,6 +80,13 @@ class Rtc:
         self._revocations = registry.revocations
         self._tickets = self._revocations.add_kind("ux-rtc", max_age=config.ticket_max_age)
         self._key = hmac.new(ch.config.secret.encode(), b"ux-rtc-peer", hashlib.sha256).digest()
+        self._livekit: LiveKit | None = None
+        if config.livekit_url:
+            prefix = f"{self._hash('livekit', self.path)[:12]}-"  # another app may use the same server
+            self._livekit = LiveKit(config.livekit_url, config.livekit_key, config.livekit_secret, prefix=prefix)
+            self._livekit_tickets = self._revocations.add_kind(
+                "ux-rtc-livekit", max_age=config.ticket_max_age, on_revoke=self._put_out
+            )
         limits = {"max_peers": config.max_peers, "peer_ttl_s": config.peer_ttl_s}
         shared = bool(registry.redis_url)
         self.rooms = (
@@ -80,10 +103,27 @@ class Rtc:
         ``ch.revoke_subject(sub)`` ends their calls. ``name`` is what the others in the room see.
         All three are readable in the ticket.
         """
-        for what, text, least in (("room", room, 1), ("sub", sub, 0), ("name", name, 0)):
-            if not isinstance(text, str) or not least <= len(text) <= 128:
-                raise ValueError(f"{what} must be a text of {least} to 128 characters")
+        _check(room, sub, name)
         return self._tickets.sign(sub, room=room, name=name)
+
+    def livekit_ticket(self, room: str, *, sub: str = "", name: str = "", publish: bool = False) -> str:
+        """The same for a call over the LiveKit server of the config. It does not open the other rooms.
+
+        Only with ``publish`` may the person send sound, picture and messages. They are in a room
+        once: a second tab takes the place of the first. ``ch.revoke_subject(sub)`` puts them out.
+        """
+        if self._livekit is None:
+            raise RuntimeError("set livekit_url, livekit_key and livekit_secret in RtcConfig first")
+        _check(room, sub, name)
+        if not isinstance(publish, bool):
+            raise ValueError("publish must be True or False")
+        # When it was signed: after a revoke it tells who came with an old ticket from who signed in anew.
+        return self._livekit_tickets.sign(sub, room=room, name=name, publish=publish, at=repr(time.time()))
+
+    def _put_out(self, claims: dict[str, Any]) -> None:
+        assert self._livekit
+        who = _Who(claims.get("room", ""), "", claims["sub"], claims.get("jti", ""))
+        self._livekit.put_out(self._person(who), at=claims.get("at"))
 
     def _peer(self, who: _Who, tab: Any) -> str:
         """The id of a browser tab in its room. Only the server can make it, so nobody can take that of another.
@@ -112,17 +152,19 @@ class Rtc:
         if not allowed:
             raise _Refused(429, "too many messages")
 
-    async def _who(self, ticket: str) -> _Who:
+    async def _claims(self, tickets: Any, ticket: str) -> dict[str, Any]:
         try:
-            claims = await off_loop([self._revocations], self._tickets.read, ticket, lane="connect")
+            claims = await off_loop([self._revocations], tickets.read, ticket, lane="connect")
         except PermissionError as error:
             raise _Refused(401, str(error)) from None
         except Exception as error:
             _log.error("a ticket cannot be checked: %s", type(error).__name__)
             raise _Refused(503, "try again later") from None
-        who = _Who(claims["room"], claims["name"], claims["sub"], claims["jti"])
-        await self._spend(who, "connect")
-        return who
+        await self._spend(_Who.of(claims), "connect")
+        return claims
+
+    async def _who(self, ticket: str) -> _Who:
+        return _Who.of(await self._claims(self._tickets, ticket))
 
     async def _rooms(self, call: Any, *args: Any, **options: Any) -> Any:
         """In a thread if it may wait, and to its end: an ``enter`` that goes on after the ``leave`` would come back."""
@@ -143,12 +185,27 @@ class Rtc:
             raise _Refused(503, "try again later") from None
 
     async def _access(self, request: Request) -> Response | None:
-        scheme, _, ticket = request.headers.get("authorization", "").partition(" ")
         try:
-            request.state.rtc_who = await self._who(ticket if scheme.lower() == "bearer" else "")
+            request.state.rtc_who = await self._who(_bearer(request))
         except _Refused as refused:
             return refused.answer()
         return None
+
+    async def _livekit_access(self, request: Request) -> Response | None:
+        try:
+            request.state.rtc_claims = await self._claims(self._livekit_tickets, _bearer(request))
+        except _Refused as refused:
+            return refused.answer()
+        return None
+
+    async def _livekit_call(self, request: Request, _body: dict[str, Any], _address: str | None) -> Response:
+        assert self._livekit
+        claims = request.state.rtc_claims
+        token = self._livekit.join_token(
+            self._hash("room", claims["room"]), self._person(_Who.of(claims)),
+            name=claims["name"], publish=claims["publish"], at=claims["at"],
+        )
+        return JSONResponse({"url": self._livekit.url, "token": token}, headers={"Cache-Control": "no-store"})
 
     async def _call(self, request: Request, body: dict[str, Any], _address: str | None) -> Response:
         """For a browser whose WebSocket does not get through."""
@@ -279,4 +336,8 @@ def attach(app: Any, ch: Any, config: RtcConfig | None = None) -> Rtc:
     registry = ch.registry
     add_route(app, registry, "/calls", rtc._call, access=rtc._access, max_bytes=64_000, without=_OFF)
     add_socket(app, registry, "/calls/ws", rtc._socket, access=rtc._socket_access, without=_OFF)
+    if rtc._livekit:
+        add_route(
+            app, registry, "/calls/livekit", rtc._livekit_call, access=rtc._livekit_access, max_bytes=1000, without=_OFF
+        )
     return rtc

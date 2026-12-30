@@ -6,7 +6,8 @@ browser to browser (WebRTC). Your server only decides who may enter a room and p
 browsers need to find each other.
 
 Everyone in a room sends to everyone else, so this is for small rooms: 8 people, unless you set
-another number. It has no recording and no media server.
+another number. For larger calls it lets people into rooms of a [LiveKit](https://livekit.io) server,
+see [below](#larger-calls-livekit). It has no recording and no media server of its own.
 
 ## Install
 
@@ -96,6 +97,51 @@ If one person loses the way to the server, their call goes on for up to 30 secon
 Then the others take them for gone, and connect again when they are back. A restart of the server
 with rooms in memory connects everyone anew.
 
+## Larger calls: LiveKit
+
+Each browser sends once, to a LiveKit server, which passes it on. That server is yours or LiveKit
+Cloud; ux-rtc decides who gets in, and puts people out. Set `livekit_url`, `livekit_key` and
+`livekit_secret`, then:
+
+```python
+ticket = rtc.livekit_ticket("town-hall", sub=user.id, name=user.name, publish=user.is_speaker)
+```
+
+```js
+const room = await uxRtc.livekit({
+  ticket,                       // or a function, as for join
+  onRoom: (room, LiveKit) => {  // before it connects
+    room.on(LiveKit.RoomEvent.TrackSubscribed, (track) => videos.append(track.attach()));
+  },
+  options: {},                  // for LiveKit's Room
+});
+await room.localParticipant.enableCameraAndMicrophone();   // with publish=True
+await room.disconnect();
+```
+
+- The room is that of [livekit-client](https://docs.livekit.io/reference/client-sdk-js/), with all it
+  can do. Its script comes from jsDelivr when you first call `uxRtc.livekit`, and only if its hash is
+  right. If your page has loaded a livekit-client as `window.LivekitClient`, that one is used.
+- `uxRtc.livekit` rejects with `error.why`: `"ticket"`, `"refused"`, or `"later"`.
+- **Only with `publish=True` may the person send** sound, picture and messages. Everyone may listen.
+- A ticket for LiveKit does not open `/calls`, where everyone sends, nor the other way round.
+- A person is in a room once. A second tab takes the place of the first.
+- LiveKit sees the names that you give, but your ids and room names only as a hash.
+- The Content-Security-Policy has to allow the server:
+  `Csp.prod(connect_src=["'self'", "wss://calls.example", "https://calls.example"])`.
+
+**To put someone out, first take the right away, then call `ch.revoke_subject(sub)`**, as above.
+ux-rtc then tells the LiveKit server to remove them. Know its limits:
+
+- The process where you call it does that. It needs a way to the LiveKit server, and `attach` with
+  the same settings, also when it only revokes.
+- LiveKit Cloud then refuses their old token. **A server of your own does not:** with a changed
+  browser they could come back, and get a newer token each time. So the process looks at least every
+  30 seconds, for as long as it runs, and removes them again. They may see and hear the call in
+  between, and longer if the LiveKit server answers slowly. If the process ends, nobody looks any
+  more. To shut everybody out for good, give the LiveKit server a new key and secret.
+- If the LiveKit server cannot be reached, that is logged and tried again within 30 seconds.
+
 ## Settings
 
 `ux_rtc.attach(app, ch, ux_rtc.RtcConfig(max_peers=4))`, or from the environment:
@@ -111,6 +157,9 @@ with rooms in memory connects everyone anew.
 | `turn_urls` | `UX_RTC_TURN_URLS` | none | with commas between them |
 | `turn_secret` | `UX_RTC_TURN_SECRET` | none | `static-auth-secret` of coturn |
 | `turn_ttl_s` | `UX_RTC_TURN_TTL_S` | 300 | how long a TURN password is good |
+| `livekit_url` | `UX_RTC_LIVEKIT_URL` | none | `wss://…`, or `ws://` on this machine |
+| `livekit_key` | `UX_RTC_LIVEKIT_KEY` | none | the API key |
+| `livekit_secret` | `UX_RTC_LIVEKIT_SECRET` | none | the API secret, which stays on the server |
 
 **For users outside your own network, run a TURN server.** Without one, some of them cannot
 connect: their network lets no direct connection through. ux-rtc makes short-lived passwords for

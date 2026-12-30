@@ -6,6 +6,14 @@
   const SOCKET_WAIT_MS = 5000, POLL_MS = 1000, POLLS = 20, WAIT_MAX_MS = 15000;
   const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
+  const post = (path, ticket, body, keepalive = false) => fetch(path, {
+    method: "POST",
+    credentials: "same-origin",
+    keepalive,
+    headers: { "Content-Type": "application/json", "X-Channel": "1", Authorization: `Bearer ${ticket}` },
+    body: JSON.stringify(body),
+  });
+
   class Room {
     /* What the page may give; see the README. */
     constructor({ ticket, path = "/ux-channel/calls", onPeers, onStream, onMessage, onState, onError, onEnd }) {
@@ -44,13 +52,7 @@
     }
 
     post(body, keepalive = false) {
-      return fetch(this.path, {
-        method: "POST",
-        credentials: "same-origin",
-        keepalive,
-        headers: { "Content-Type": "application/json", "X-Channel": "1", Authorization: `Bearer ${this.ticket}` },
-        body: JSON.stringify(body),
-      });
+      return post(this.path, this.ticket, body, keepalive);
     }
 
     async run() {
@@ -338,5 +340,42 @@
     return room.inside;
   };
 
-  window.uxRtc ??= { join };
+  // livekit-client 2.26.3, with the hash that jsDelivr publishes for this file.
+  const LIVEKIT = "https://cdn.jsdelivr.net/npm/livekit-client@2.26.3/dist/livekit-client.umd.js";
+  const LIVEKIT_HASH = "sha256-2C2dIHX9Cw37KNPwDy5hSZMvLwQonwDCnwu7GMwkbqw=";
+  let loading = null;
+
+  /** The livekit-client that the page has loaded, or else the file above. */
+  const livekitClient = () => {
+    const there = () => typeof window.LivekitClient?.Room === "function" && window.LivekitClient;
+    if (there()) return Promise.resolve(there());
+    return loading ??= new Promise((yes, no) => {
+      const script = Object.assign(document.createElement("script"), {
+        src: LIVEKIT, integrity: LIVEKIT_HASH, crossOrigin: "anonymous",
+        onload: () => yes(there()),
+        onerror: () => {
+          loading = null;
+          no(new Error("livekit-client was not loaded"));
+        },
+      });
+      document.head.append(script);
+    });
+  };
+
+  /** Resolves with the connected Room of livekit-client; rejects if the server does not let you in. */
+  const livekit = async ({ ticket, path = "/ux-channel/calls", options, onRoom }) => {
+    const client = await livekitClient(); // first, because the token is good for seconds
+    const answer = await post(`${path}/livekit`, typeof ticket === "function" ? await ticket() : ticket, {});
+    if (!answer.ok) {
+      const why = answer.status === 401 ? "ticket" : answer.status < 500 && answer.status !== 429 ? "refused" : "later";
+      throw Object.assign(new Error(`the server answered ${answer.status}`), { why });
+    }
+    const { url, token } = await answer.json();
+    const room = new client.Room(options);
+    onRoom?.(room, client); // before it connects, or the page misses the first events
+    await room.connect(url, token);
+    return room;
+  };
+
+  window.uxRtc ??= { join, livekit };
 })();
