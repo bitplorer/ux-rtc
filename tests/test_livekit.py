@@ -40,6 +40,7 @@ class FakeLiveKit:
         self.asked: list[str] = []
         self.wrong: list[BaseException] = []
         self.broken: set[str] = set()  # methods, or rooms
+        self.slow: set[str] = set()  # rooms that do not answer
         fake = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -56,6 +57,8 @@ class FakeLiveKit:
                     fake.wrong.append(error)
                     status, answer = 401, {}
                 fake.asked.append(method)
+                while body.get("room") in fake.slow:
+                    time.sleep(0.02)
                 text = json.dumps(answer).encode()
                 self.send_response(status)
                 self.send_header("Content-Length", str(len(text)))
@@ -66,6 +69,7 @@ class FakeLiveKit:
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
+        self.server.handle_error = lambda *_: None  # who asked did not wait for the slow answer
         self.url = f"ws://127.0.0.1:{self.server.server_port}/lk"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
@@ -96,6 +100,7 @@ class FakeLiveKit:
 @pytest.fixture
 def fake(monkeypatch):
     monkeypatch.setattr(livekit, "EVERY_S", 0.02)
+    monkeypatch.setattr(livekit, "PAUSE_S", 0, raising=False)
     fake = FakeLiveKit()
     yield fake
     monkeypatch.setattr(livekit, "EVERY_S", 60)
@@ -202,6 +207,8 @@ def test_a_ticket_needs_sensible_values(cloud, given):
 @pytest.mark.parametrize("wrong", [
     {"livekit_secret": ""}, {"livekit_url": ""}, {"livekit_url": "ws://calls.example"},
     {"livekit_url": "https://calls.example"}, {"livekit_url": "wss://"},
+    {"livekit_url": "wss://calls.example:x"}, {"livekit_url": "wss://calls.example:70000"},
+    {"livekit_url": "wss://ann:pw@calls.example"},
 ])
 def test_the_settings_are_checked(wrong):
     with pytest.raises(ValueError, match="livekit_url"):
@@ -276,15 +283,35 @@ def test_one_broken_room_does_not_keep_the_others(site, fake):
     until(lambda: person not in fake.rooms[bad], "ann left this one too")
 
 
-def test_it_stops_looking_when_no_old_token_can_be_valid(site, fake, monkeypatch):
+def test_a_room_that_does_not_answer_does_not_keep_the_others(site, fake, monkeypatch):
+    monkeypatch.setattr(livekit, "_TIMEOUT_S", 0.3)
+    (slow, person), (good, _) = (fake.join(site.token(room, sub="ann")) for room in ("one", "two"))
+    fake.slow.add(slow)
     site.ch.revoke_subject("ann")
-    until(lambda: fake.sweeps() > 1, "it looked")
-    watch = site.rtc._livekit._thread
+    until(lambda: person not in fake.rooms[good], "ann left the room after it")
+    fake.slow.clear()
+    until(lambda: person not in fake.rooms[slow], "ann left this one too")
+
+
+def test_who_comes_back_after_hours_is_put_out_too(site, fake, monkeypatch):
+    """LiveKit gives a new token at each visit, with the time of the first ticket in it."""
+    room, person = fake.join(site.token(sub="ann"))
+    came = fake.rooms[room][person]
+    site.ch.revoke_subject("ann")
+    until(lambda: person not in fake.rooms[room], "ann was put out")
     real = time.time
-    monkeypatch.setattr(time, "time", lambda: real() + livekit.WATCH_S + 1)
-    watch.join(timeout=10)
-    assert not watch.is_alive()
-    monkeypatch.setattr(time, "time", real)
-    room, person = fake.join(site.token(sub="bob"))
-    site.ch.revoke_subject("bob")  # and it starts again
-    until(lambda: person not in fake.rooms[room], "bob was put out")
+    monkeypatch.setattr(time, "time", lambda: real() + 7200)
+    before = fake.sweeps()
+    until(lambda: fake.sweeps() > before + 2, "it looks still")
+    fake.rooms[room][person] = came
+    until(lambda: person not in fake.rooms[room], "ann was put out again")
+
+
+def test_many_who_leave_at_once_are_one_look(site, fake, monkeypatch):
+    monkeypatch.setattr(livekit, "PAUSE_S", 60)
+    site.ch.revoke_subject("ann")
+    until(lambda: fake.sweeps() == 1, "it looked")
+    for n in range(20):
+        site.ch.revoke_subject(f"guest {n}")
+    time.sleep(0.3)  # for a second look, which must not come
+    assert fake.sweeps() == 1

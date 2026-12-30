@@ -14,7 +14,8 @@ Before 1.0 only the newest commit gets fixes.
   a WebSocket stays in the list for up to `peer_ttl_s`.
 - Over LiveKit, a token to enter is good for 10 seconds, and LiveKit allows a minute more. After a
   revoke the person is removed. On a LiveKit server of your own they could come back with a changed
-  browser, and are then removed within about 30 seconds; the README says how long and by whom.
+  browser, and are then removed within about 30 seconds, while the process runs that revoked them;
+  see the README.
 - A LiveKit server can see and hear the calls that go over it.
 - WebRTC encrypts sound, picture and messages between the browsers. The keys are exchanged
   through your server, so the people in a call trust it.

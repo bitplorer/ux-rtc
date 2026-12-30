@@ -42,6 +42,12 @@ class RtcConfig:
         here = url.scheme == "ws" and url.hostname in ("localhost", "127.0.0.1", "::1")
         if self.livekit_url and not (url.hostname and (url.scheme == "wss" or here)):
             raise ValueError("livekit_url must start with wss://, or with ws:// for a server on this machine")
+        try:
+            wrong = url.port == 0 or "@" in url.netloc
+        except ValueError:
+            wrong = True
+        if wrong:  # each browser gets the address
+            raise ValueError("livekit_url has a wrong port, or a name or password in it")
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] = os.environ) -> RtcConfig:

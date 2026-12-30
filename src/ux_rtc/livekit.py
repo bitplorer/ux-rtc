@@ -8,6 +8,7 @@ import hmac
 import http.client
 import json
 import logging
+import random
 import threading
 import time
 from collections.abc import Callable
@@ -17,10 +18,8 @@ from urllib.parse import urlsplit
 _log = logging.getLogger("ux_rtc")
 
 TOKEN_S = 10  # to enter with; LiveKit allows a minute more for clocks that differ
-# LiveKit renews the token of who is in, for ten minutes each time. A server of your own still takes
-# it after a removal, so somebody could come back that long.
-WATCH_S = 600 + 60 + TOKEN_S + 30
-EVERY_S = 30
+EVERY_S = 30  # at most, between two looks
+PAUSE_S = 1  # at least
 _TIMEOUT_S = 5
 _SKEW_S = 5  # as ux-channel: the clock of the worker that signed a ticket may be ahead
 
@@ -35,7 +34,10 @@ class LiveKit:
     def __init__(self, url: str, key: str, secret: str, *, prefix: str) -> None:
         self.url, self._key, self._secret, self._prefix = url, key, secret, prefix
         self._lock, self._wake = threading.Lock(), threading.Event()
-        self._out: dict[tuple[str, str | None], tuple[float, float]] = {}  # until which ticket, until when to look
+        # Person and ticket -> up to which time of a ticket. LiveKit gives who is in a new token at each visit,
+        # and a server of your own takes it after a removal. So nobody knows when the last one ends.
+        # shortcut: kept as long as the process runs, a few hundred bytes for each sign-out; a webhook could end that
+        self._out: dict[tuple[str, str | None], float] = {}
         self._thread: threading.Thread | None = None
 
     def _token(self, grant: dict[str, Any], **claims: Any) -> str:
@@ -61,9 +63,8 @@ class LiveKit:
 
         With ``at`` only who came with that ticket, else with any ticket signed so far. Does not wait.
         """
-        now = time.time()
         with self._lock:
-            self._out[person, at] = now + _SKEW_S, now + WATCH_S
+            self._out[person, at] = time.time() + _SKEW_S
             self._wake.set()
             if self._thread is None:
                 self._thread = threading.Thread(target=self._watch, name="ux-rtc-livekit", daemon=True)
@@ -72,18 +73,12 @@ class LiveKit:
     def _watch(self) -> None:
         while True:
             self._wake.clear()
-            started = time.time()
             try:
                 self._sweep()
             except Exception as error:  # its text can hold what the server answered
                 _log.error("LiveKit cannot be reached to put people out: %s", type(error).__name__)
-            else:
-                with self._lock:
-                    self._out = {key: mark for key, mark in self._out.items() if mark[1] > started}
-                    if not self._out:
-                        self._thread = None
-                        return
-            self._wake.wait(EVERY_S)
+            time.sleep(PAUSE_S)
+            self._wake.wait(random.uniform(EVERY_S / 2, EVERY_S))  # nobody can stay by leaving before each look
 
     def _sweep(self) -> None:
         # shortcut: asks for each room once, so with thousands of rooms a sweep takes long; then one worker should do it
@@ -100,20 +95,13 @@ class LiveKit:
         if failed:
             raise failed
 
-    def _clear(self, ask: _Server, room: str, out: dict[tuple[str, str | None], tuple[float, float]]) -> None:
+    def _clear(self, ask: _Server, room: str, out: dict[tuple[str, str | None], float]) -> None:
         admin = {"roomAdmin": True, "room": room}
         for one in ask("ListParticipants", admin, room=room).get("participants") or ():
             person, at = one.get("identity"), one.get("metadata")
             marks = [key for key in ((person, None), (person, at)) if key in out]
-            if any(key[1] is not None or _signed(at) <= out[key][0] for key in marks):
+            if any(key[1] is not None or _signed(at) <= out[key] for key in marks):
                 ask("RemoveParticipant", admin, room=room, identity=person, revoke_token_ts=int(time.time()))
-                self._keep(marks)
-
-    def _keep(self, marks: list[tuple[str, str | None]]) -> None:
-        """Who was in had a fresh token until now."""
-        with self._lock:
-            for key in marks:
-                self._out[key] = self._out[key][0], time.time() + WATCH_S
 
 
 def _signed(at: Any) -> float:
@@ -140,9 +128,13 @@ class _Server:
 
     def __call__(self, method: str, grant: dict[str, Any], **body: Any) -> dict[str, Any]:
         headers = {"Authorization": f"Bearer {self._token(grant)}", "Content-Type": "application/json"}
-        self._conn.request("POST", f"{self._path}/twirp/livekit.RoomService/{method}", json.dumps(body), headers)
-        answer = self._conn.getresponse()
-        text = answer.read()
+        try:
+            self._conn.request("POST", f"{self._path}/twirp/livekit.RoomService/{method}", json.dumps(body), headers)
+            answer = self._conn.getresponse()
+            text = answer.read()
+        except Exception:
+            self._conn.close()  # after a timeout it takes no other request; the next one opens it again
+            raise
         if answer.status == 404:  # the room or the person is gone
             return {}
         if answer.status != 200:
