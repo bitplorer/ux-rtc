@@ -143,7 +143,7 @@ ux-rtc then tells the LiveKit server to remove them. Know its limits:
 - Do not change the `metadata` of a person through LiveKit's own API. It says when they signed in. With
   another value somebody may stay after a revoke, or be put out again after they signed in anew.
   The person cannot change it: the token does not allow that.
-- If the LiveKit server cannot be reached, that is logged and tried again within 30 seconds.
+- If the LiveKit server cannot be reached, that is logged and tried again after about 30 seconds.
 
 ## Settings
 
