@@ -100,7 +100,7 @@ class FakeLiveKit:
 @pytest.fixture
 def fake(monkeypatch):
     monkeypatch.setattr(livekit, "EVERY_S", 0.02)
-    monkeypatch.setattr(livekit, "PAUSE_S", 0, raising=False)
+    monkeypatch.setattr(livekit, "PAUSE_S", 0)
     fake = FakeLiveKit()
     yield fake
     monkeypatch.setattr(livekit, "EVERY_S", 60)
