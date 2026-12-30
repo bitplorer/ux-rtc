@@ -140,8 +140,9 @@ ux-rtc then tells the LiveKit server to remove them. Know its limits:
   30 seconds, for as long as it runs, and removes them again. They may see and hear the call in
   between, and longer if the LiveKit server answers slowly. If the process ends, nobody looks any
   more. To shut everybody out for good, give the LiveKit server a new key and secret.
-- Do not change the `metadata` of a person through LiveKit's own API. It says when they signed in: with
-  another value, somebody who was put out once and has signed in again is put out again.
+- Do not change the `metadata` of a person through LiveKit's own API. It says when they signed in. With
+  another value somebody may stay after a revoke, or be put out again after they signed in anew.
+  The person cannot change it: the token does not allow that.
 - If the LiveKit server cannot be reached, that is logged and tried again within 30 seconds.
 
 ## Settings
