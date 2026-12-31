@@ -189,6 +189,46 @@ def test_a_failed_connection_starts_again_with_new_servers(site, chrome):
     assert ann.ev("room.send(1)") == 1
 
 
+def refusing(what: str, times: int) -> str:
+    """The browser refuses the first descriptions of new connections, as Chrome does at times."""
+    return f"""
+      window.refused = [];
+      const real = RTCPeerConnection.prototype.setLocalDescription, wait = setTimeout;
+      window.setTimeout = (call, ms) => wait(call, ms === 15000 ? 1000 : ms);
+      RTCPeerConnection.prototype.setLocalDescription = async function (...args) {{
+        const what = this.remoteDescription ? "answer" : "offer";
+        if (what !== "{what}" || this.localDescription || refused.length >= {times}) return real.apply(this, args);
+        refused.push(this);
+        throw new DOMException("not yet", "OperationError");
+      }};"""
+
+
+@pytest.mark.parametrize("what", ["offer", "answer"])
+def test_a_refused_description_gets_another_connection(site, chrome, what):
+    ann, bob = (site.enter(chrome, name, before=refusing(what, 2)) for name in ("ann", "bob"))
+    connected(ann, bob)
+    assert sorted(tab.ev("refused.length") for tab in (ann, bob)) == [0, 2]  # one offers, the other answers
+    for tab in (ann, bob):
+        assert tab.ev("seen.errors.length === refused.length")
+        assert tab.ev("refused.every((pc) => pc.signalingState === 'closed')")
+    ann.ev("room.start().then(() => 0)")
+    bob.until(PLAYS)
+    bob.ev("room.start().then(() => 0)")
+    ann.until(PLAYS)
+
+
+@pytest.mark.parametrize("what", ["offer", "answer"])
+def test_after_three_refusals_both_pages_know(site, chrome, what):
+    ann, bob = (site.enter(chrome, name, before=refusing(what, 99)) for name in ("ann", "bob"))
+    for tab in (ann, bob):
+        tab.until("seen.states.includes('failed')")
+    assert sorted(tab.ev("refused.length") for tab in (ann, bob)) == [0, 3]
+    assert sorted(tab.ev("seen.errors.length") for tab in (ann, bob)) == [0, 3]
+    assert ann.ev("room.send(1)") == 0
+    ann.ev("room.leave()")
+    bob.until("!seen.peers.length && seen.states.at(-1) === 'left'", 5)
+
+
 def test_what_is_too_large_for_one_does_not_stop_the_others(site, chrome):
     ann, bob, cy = (site.enter(chrome, name) for name in ("ann", "bob", "cy"))
     connected(ann, bob, cy)
