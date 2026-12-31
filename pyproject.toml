@@ -12,8 +12,8 @@ license = {text = "MIT"}
 authors = [{name = "bitplorer"}]
 dependencies = [
     # The commits that ux-compose pins too, or pip refuses to install both.
-    "ux-dom @ git+https://github.com/bitplorer/ux-dom.git@0b1ccf8c95c8ed206bd2a891033ddb709ab6a059",
-    "ux-channel[asgi] @ git+https://github.com/bitplorer/ux-channel.git@a7f4adebb56d0380161784d90aa582ef1708f98f#subdirectory=python",
+    "ux-dom @ git+https://github.com/bitplorer/ux-dom.git@e934994bedbf58638940c00e58f4b9ef20963360",
+    "ux-channel[asgi] @ git+https://github.com/bitplorer/ux-channel.git@cea247a632f7e3545301b95696e8ff423de4f266#subdirectory=python",
 ]
 
 [project.optional-dependencies]
