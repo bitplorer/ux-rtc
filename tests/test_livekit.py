@@ -125,7 +125,7 @@ class Site:
     def __init__(self, path: str = "/ux-channel", **config) -> None:
         self.app = FastAPI()
         settings = ChannelConfig.development(secret=SECRET, allow_memory_stores=True, path=path)
-        self.ch = Channel.boot(self.app, config=settings)
+        self.ch = Channel(self.app, config=settings)
         self.rtc = ux_rtc.attach(self.app, self.ch, RtcConfig(**config))
         self.http = TestClient(self.app)
         self.path = f"{path}/calls"

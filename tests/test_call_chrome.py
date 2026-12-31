@@ -24,7 +24,7 @@ window.WebSocket = class extends WebSocket { constructor(...args) { super(...arg
 class Site:
     def __init__(self, serve, **config) -> None:
         self.app = FastAPI()
-        self.ch = Channel.boot(self.app, config=ChannelConfig.development(secret=SECRET, allow_memory_stores=True))
+        self.ch = Channel(self.app, config=ChannelConfig.development(secret=SECRET, allow_memory_stores=True))
         self.rtc = ux_rtc.attach(self.app, self.ch, ux_rtc.RtcConfig(stun_urls=(), **config))
         document = Document(head=[], body=[]).use(ux_rtc.script(), Csp.auto(debug=False))
 
