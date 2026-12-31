@@ -24,7 +24,7 @@ SECRET = "only-for-the-tests-0123456789abcdef"
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
-    for name in ("REDIS_URL", "UXCOMPOSE_STATE_STORE", "UX_RTC_TURN_URLS", "UX_RTC_TURN_SECRET"):
+    for name in ("REDIS_URL", "UX_CHANNEL_STATE_FILE", "UX_RTC_TURN_URLS", "UX_RTC_TURN_SECRET"):
         monkeypatch.delenv(name, raising=False)
 
 

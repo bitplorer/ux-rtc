@@ -28,7 +28,7 @@ from fastapi import FastAPI, HTTPException
 from ux_channel import Channel
 
 app = FastAPI()
-ch = Channel.boot(app)
+ch = Channel(app)
 rtc = ux_rtc.attach(app, ch)
 
 
