@@ -3,7 +3,7 @@
 (() => {
   "use strict";
 
-  const SOCKET_WAIT_MS = 5000, POLL_MS = 1000, POLLS = 20, WAIT_MAX_MS = 15000;
+  const SOCKET_WAIT_MS = 5000, POLL_MS = 1000, POLLS = 20, WAIT_MAX_MS = 15000, OPEN_WAIT_MS = 15000, TRIES = 3;
   const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
   const post = (path, ticket, body, keepalive = false) => fetch(path, {
@@ -171,9 +171,17 @@
 
     /** "Perfect negotiation" of the WebRTC standard: if both offer at once, the polite one gives way. */
     link(id, entered) {
-      const pc = new RTCPeerConnection({ iceServers: this.ice });
-      const link = { pc, entered, polite: this.id > id, offering: false, ignored: false, work: Promise.resolve() };
+      const link = { entered, polite: this.id > id, offering: false, ignored: false, tries: 0, work: Promise.resolve() };
       this.links.set(id, link);
+      this.connect(id, link);
+      setTimeout(() => { // on both sides: who waits for an offer does not hear that there will be none
+        if (this.links.get(id) === link && link.data.readyState !== "open") this.tell("onState", id, "failed");
+      }, OPEN_WAIT_MS);
+    }
+
+    connect(id, link) {
+      const pc = link.pc = new RTCPeerConnection({ iceServers: this.ice });
+      link.tries++;
       pc.onnegotiationneeded = async () => {
         // The first offer is for one side only: Chrome cannot take back one with a data channel.
         // The browser asks again after the answer if there is more to say.
@@ -183,7 +191,7 @@
           await pc.setLocalDescription();
           this.signal(id, pc.localDescription.type, pc.localDescription);
         } catch (error) {
-          if (this.links.get(id) === link) this.tell("onError", error);
+          this.anew(id, link, pc, error);
         } finally {
           link.offering = false;
         }
@@ -215,6 +223,17 @@
       this.show(pc);
     }
 
+    /** Chrome sometimes refuses the first description of a new connection, and a refused one stays silent.
+        True if another connection has taken its place. */
+    anew(id, link, pc, error) {
+      if (this.links.get(id)?.pc !== pc) return false;
+      this.tell("onError", error);
+      if (pc.localDescription || link.tries >= TRIES) return false;
+      pc.close();
+      this.connect(id, link);
+      return true;
+    }
+
     /** Sends what there is over the lines that are there: a new line for each start() would never go away. */
     show(pc) {
       const tracks = this.stream?.getTracks() ?? [];
@@ -244,7 +263,11 @@
       if (link.ignored || (kind === "answer" && pc.signalingState !== "have-local-offer")) return;
       await pc.setRemoteDescription(payload);
       if (kind !== "offer") return;
-      await pc.setLocalDescription();
+      try {
+        await pc.setLocalDescription();
+      } catch (error) {
+        return this.anew(id, link, pc, error) ? this.hear(id, link, { kind, payload }) : undefined;
+      }
       this.signal(id, "answer", pc.localDescription);
     }
 

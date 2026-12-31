@@ -67,7 +67,8 @@ const room = await uxRtc.join({
   onPeers: (peers) => {},           // [{ id, name }], without you
   onStream: (id, stream) => {},     // video.srcObject = stream; null when the peer sends nothing more
   onMessage: (id, message) => {},   // what the peer sent
-  onState: (id, state) => {},       // "open": messages go through; "connected", "failed", …, "left"
+  onState: (id, state) => {},       // "open": messages go through; "left"; or that of the connection.
+                                    // "failed": it broke, or it is not open after 15 seconds
   onError: (error) => {},           // it goes on trying
   onEnd: (why) => {},               // "ticket", "full" or "refused": it does not
 });
