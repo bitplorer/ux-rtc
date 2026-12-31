@@ -93,6 +93,18 @@ class FakeLiveKit:
         self.rooms.setdefault(room, {})[person] = {"identity": person, "name": claims["name"], "metadata": claims["metadata"]}
         return room, person
 
+    def later(self, monkeypatch, seconds: int) -> None:
+        """The clock jumps while a request is answered: no token is on its way then, which could be too old after it."""
+        real, answer, jumped = time.time, self.answer, threading.Event()
+
+        def jump(method: str, body: dict) -> tuple[int, dict]:
+            jumped.set()
+            return answer(method, body)
+
+        monkeypatch.setattr(time, "time", lambda: real() + seconds * jumped.is_set())
+        monkeypatch.setattr(self, "answer", jump)
+        until(jumped.is_set, "the clock jumped")
+
     def sweeps(self) -> int:
         return self.asked.count("ListRooms")
 
@@ -100,7 +112,7 @@ class FakeLiveKit:
 @pytest.fixture
 def fake(monkeypatch):
     monkeypatch.setattr(livekit, "EVERY_S", 0.02)
-    monkeypatch.setattr(livekit, "PAUSE_S", 0, raising=False)
+    monkeypatch.setattr(livekit, "PAUSE_S", 0)
     fake = FakeLiveKit()
     yield fake
     monkeypatch.setattr(livekit, "EVERY_S", 60)
@@ -243,8 +255,7 @@ def test_who_comes_back_with_an_old_token_is_put_out_again(site, fake):
 
 def test_who_signs_in_again_stays(site, fake, monkeypatch):
     site.ch.revoke_subject("ann")
-    real = time.time
-    monkeypatch.setattr(time, "time", lambda: real() + 6)
+    fake.later(monkeypatch, 6)
     room, person = fake.join(site.token(sub="ann"))
     before = fake.sweeps()
     until(lambda: fake.sweeps() > before + 2, "it looked again")
@@ -299,8 +310,7 @@ def test_who_comes_back_after_hours_is_put_out_too(site, fake, monkeypatch):
     came = fake.rooms[room][person]
     site.ch.revoke_subject("ann")
     until(lambda: person not in fake.rooms[room], "ann was put out")
-    real = time.time
-    monkeypatch.setattr(time, "time", lambda: real() + 7200)
+    fake.later(monkeypatch, 7200)
     before = fake.sweeps()
     until(lambda: fake.sweeps() > before + 2, "it looks still")
     fake.rooms[room][person] = came

@@ -136,11 +136,14 @@ ux-rtc then tells the LiveKit server to remove them. Know its limits:
 - The process where you call it does that. It needs a way to the LiveKit server, and `attach` with
   the same settings, also when it only revokes.
 - LiveKit Cloud then refuses their old token. **A server of your own does not:** with a changed
-  browser they could come back, and get a newer token each time. So the process looks at least every
+  browser they could come back, and get a newer token each time. So the process looks about every
   30 seconds, for as long as it runs, and removes them again. They may see and hear the call in
   between, and longer if the LiveKit server answers slowly. If the process ends, nobody looks any
   more. To shut everybody out for good, give the LiveKit server a new key and secret.
-- If the LiveKit server cannot be reached, that is logged and tried again within 30 seconds.
+- Do not change the `metadata` of a person through LiveKit's own API. It says when they signed in. With
+  another value somebody may stay after a revoke, or be put out again after they signed in anew.
+  The person cannot change it: the token does not allow that.
+- If the LiveKit server cannot be reached, that is logged and tried again after about 30 seconds.
 
 ## Settings
 
