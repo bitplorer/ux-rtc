@@ -26,7 +26,7 @@ OFFER = {"type": "offer", "sdp": "v=0"}
 class Site:
     def __init__(self, **config) -> None:
         self.app = FastAPI()
-        self.ch = Channel.boot(self.app, config=ChannelConfig.development(secret=SECRET, allow_memory_stores=True))
+        self.ch = Channel(self.app, config=ChannelConfig.development(secret=SECRET, allow_memory_stores=True))
         self.rtc = ux_rtc.attach(self.app, self.ch, RtcConfig(**config))
         self.http = TestClient(self.app)
 
